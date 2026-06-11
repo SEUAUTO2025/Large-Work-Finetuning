@@ -11,8 +11,8 @@ data/coco/
     000000000139.jpg
     ...
   annotations/
-    instances_train2017.json
-    instances_val2017.json
+    captions_train2017.json
+    captions_val2017.json
 ```
 
 Download links:
@@ -22,4 +22,3 @@ Download links:
 - annotations: http://images.cocodataset.org/annotations/annotations_trainval2017.zip
 
 Do not commit dataset files.
-

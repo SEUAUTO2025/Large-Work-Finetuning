@@ -3,57 +3,40 @@ from __future__ import annotations
 import argparse
 import json
 import random
-from collections import defaultdict
 from pathlib import Path
 
-PROMPT_TEMPLATES = [
-    "a photo of a {category}",
-    "an image containing a {category}",
-    "a {category} in the scene",
-]
 
-
-def load_categories(instances: dict) -> dict[int, str]:
-    return {int(item["id"]): item["name"] for item in instances["categories"]}
-
-
-def collect_image_categories(instances: dict) -> dict[int, set[int]]:
-    mapping: dict[int, set[int]] = defaultdict(set)
-    for annotation in instances["annotations"]:
-        mapping[int(annotation["image_id"])].add(int(annotation["category_id"]))
-    return mapping
-
-
-def image_file_lookup(instances: dict) -> dict[int, str]:
-    return {int(item["id"]): item["file_name"] for item in instances["images"]}
+def image_file_lookup(captions: dict) -> dict[int, str]:
+    return {int(item["id"]): item["file_name"] for item in captions["images"]}
 
 
 def build_pairs(
-    instances_path: Path,
+    captions_path: Path,
     image_dir: Path,
     output_path: Path,
     max_pairs: int | None = None,
     seed: int = 20260601,
-    templates: list[str] | None = None,
 ) -> int:
-    templates = templates or PROMPT_TEMPLATES
-    instances = json.loads(instances_path.read_text(encoding="utf-8"))
-    categories = load_categories(instances)
-    image_categories = collect_image_categories(instances)
-    files = image_file_lookup(instances)
+    captions = json.loads(captions_path.read_text(encoding="utf-8-sig"))
+    files = image_file_lookup(captions)
 
-    rows: list[dict[str, str]] = []
-    for image_id, category_ids in image_categories.items():
+    rows: list[dict[str, str | int]] = []
+    for annotation in captions["annotations"]:
+        image_id = int(annotation["image_id"])
         file_name = files.get(image_id)
         if not file_name:
             continue
         image_path = image_dir / file_name
         if not image_path.exists():
             continue
-        for category_id in sorted(category_ids):
-            category = categories[category_id]
-            for template in templates:
-                rows.append({"image_path": str(image_path.resolve()), "caption": template.format(category=category)})
+        rows.append(
+            {
+                "image_path": str(image_path.resolve()),
+                "caption": str(annotation["caption"]).strip(),
+                "image_id": image_id,
+                "caption_id": int(annotation.get("id", len(rows))),
+            }
+        )
 
     rng = random.Random(seed)
     rng.shuffle(rows)
@@ -68,8 +51,8 @@ def build_pairs(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Build COCO category prompt pairs for Hugging Face run_clip.py.")
-    parser.add_argument("--instances", type=Path, required=True)
+    parser = argparse.ArgumentParser(description="Build COCO caption-image pairs for Hugging Face run_clip.py.")
+    parser.add_argument("--captions", type=Path, required=True)
     parser.add_argument("--image-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--max-pairs", type=int, default=None)
@@ -80,7 +63,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     count = build_pairs(
-        instances_path=args.instances,
+        captions_path=args.captions,
         image_dir=args.image_dir,
         output_path=args.output,
         max_pairs=args.max_pairs,
@@ -91,4 +74,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

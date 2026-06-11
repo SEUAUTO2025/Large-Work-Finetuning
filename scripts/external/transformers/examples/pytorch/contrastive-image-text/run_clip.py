@@ -40,11 +40,13 @@ from dataclasses import dataclass, field
 import torch
 from datasets import load_dataset
 from PIL import Image
+from torch.utils.data import DataLoader
 from torchvision.io import ImageReadMode, read_image
 from torchvision.transforms import CenterCrop, ConvertImageDtype, Normalize, Resize
 from torchvision.transforms.functional import InterpolationMode
 
 import transformers
+from scripts.image_unique_batch_sampler import UniqueImageBatchSampler
 from transformers import (
     AutoImageProcessor,
     AutoModel,
@@ -150,6 +152,22 @@ class DataTrainingArguments:
         default="caption",
         metadata={"help": "The name of the column in the datasets containing the image captions."},
     )
+    image_id_column: str | None = field(
+        default="image_id",
+        metadata={"help": "The column used to keep images unique within each contrastive training batch."},
+    )
+    unique_image_batch_sampling: bool = field(
+        default=False,
+        metadata={"help": "Whether to sample training batches with at most one caption per image_id."},
+    )
+    unique_image_sampler_seed: int = field(
+        default=20260601,
+        metadata={"help": "Seed for the image-unique batch sampler."},
+    )
+    caption_rounds_per_epoch: int | None = field(
+        default=None,
+        metadata={"help": "Caption rounds per epoch. Defaults to the maximum caption count per image."},
+    )
     train_file: str | None = field(default=None, metadata={"help": "The input training data file (a jsonlines file)."})
     validation_file: str | None = field(
         default=None,
@@ -238,7 +256,7 @@ def collate_fn(examples):
     }
 
 
-def train_only_clip_projection_layers(model):
+def train_only_clip_projection_layers(model):#NOTE 只训练projection部分
     projection_names = ("visual_projection", "text_projection")
     missing = [name for name in projection_names if not hasattr(model, name)]
     if missing:
@@ -250,6 +268,46 @@ def train_only_clip_projection_layers(model):
     for name in projection_names:
         for param in getattr(model, name).parameters():
             param.requires_grad = True
+
+class UniqueImageTrainer(Trainer):
+    def __init__(
+        self,
+        *args,
+        train_image_ids: list[int | str] | None = None,
+        unique_image_sampler_seed: int = 20260601,
+        caption_rounds_per_epoch: int | None = None,
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self.train_image_ids = train_image_ids
+        self.unique_image_sampler_seed = unique_image_sampler_seed
+        self.caption_rounds_per_epoch = caption_rounds_per_epoch
+
+    def get_train_dataloader(self):
+        if self.train_image_ids is None:
+            return super().get_train_dataloader()
+        if self.train_dataset is None:
+            raise ValueError("Trainer: training requires a train_dataset.")
+
+        batch_size = getattr(self, "_train_batch_size", None) or self.args.train_batch_size
+        batch_sampler = UniqueImageBatchSampler(
+            image_ids=self.train_image_ids,
+            batch_size=batch_size,
+            seed=self.unique_image_sampler_seed,
+            caption_rounds=self.caption_rounds_per_epoch,
+            drop_last=self.args.dataloader_drop_last,
+        )
+        dataloader = DataLoader(
+            self.train_dataset,
+            batch_sampler=batch_sampler,
+            collate_fn=self.data_collator,
+            num_workers=self.args.dataloader_num_workers,
+            pin_memory=self.args.dataloader_pin_memory,
+            persistent_workers=self.args.dataloader_persistent_workers
+            if self.args.dataloader_num_workers > 0
+            else False,
+        )
+        return self.accelerator.prepare(dataloader)
 
 
 def main():
@@ -413,6 +471,13 @@ def main():
             raise ValueError(
                 f"--caption_column' value '{data_args.caption_column}' needs to be one of: {', '.join(column_names)}"
             )
+    if data_args.unique_image_batch_sampling:
+        if data_args.image_id_column is None:
+            raise ValueError("--unique_image_batch_sampling requires --image_id_column.")
+        if data_args.image_id_column not in column_names:
+            raise ValueError(
+                f"--image_id_column' value '{data_args.image_id_column}' needs to be one of: {', '.join(column_names)}"
+            )
 
     # 7. Preprocessing the datasets.
     # Initialize torchvision transforms and jit it for faster processing.
@@ -446,6 +511,7 @@ def main():
                 valid_images.append(False)
         return valid_images
 
+    train_image_ids = None
     if training_args.do_train:
         if "train" not in dataset:
             raise ValueError("--do_train requires a train dataset")
@@ -457,14 +523,19 @@ def main():
         train_dataset = train_dataset.filter(
             filter_corrupt_images, batched=True, num_proc=data_args.preprocessing_num_workers
         )
+        train_columns_to_keep = {image_column}
+        if data_args.unique_image_batch_sampling:
+            train_columns_to_keep.add(data_args.image_id_column)
         train_dataset = train_dataset.map(
             function=tokenize_captions,
             batched=True,
-            remove_columns=[col for col in column_names if col != image_column],
+            remove_columns=[col for col in column_names if col not in train_columns_to_keep],
             num_proc=data_args.preprocessing_num_workers,
             load_from_cache_file=not data_args.overwrite_cache,
             desc="Running tokenizer on train dataset",
         )
+        if data_args.unique_image_batch_sampling:
+            train_image_ids = list(train_dataset[data_args.image_id_column])
 
         # Transform images on the fly as doing it on the whole dataset takes too much time.
         train_dataset.set_transform(transform_images)
@@ -493,12 +564,26 @@ def main():
         eval_dataset.set_transform(transform_images)
 
     # 8. Initialize our trainer
-    trainer = Trainer(
+    trainer_cls = UniqueImageTrainer if data_args.unique_image_batch_sampling else Trainer
+    trainer_kwargs = {}
+    if data_args.unique_image_batch_sampling:
+        trainer_kwargs = {
+            "train_image_ids": train_image_ids,
+            "unique_image_sampler_seed": data_args.unique_image_sampler_seed,
+            "caption_rounds_per_epoch": data_args.caption_rounds_per_epoch,
+        }
+        logger.info(
+            "Using image-unique batch sampling with seed=%s and caption_rounds_per_epoch=%s",
+            data_args.unique_image_sampler_seed,
+            data_args.caption_rounds_per_epoch or "auto",
+        )
+    trainer = trainer_cls(
         model=model,
         args=training_args,
         train_dataset=train_dataset if training_args.do_train else None,
         eval_dataset=eval_dataset if training_args.do_eval else None,
         data_collator=collate_fn,
+        **trainer_kwargs,
     )
 
     # 9. Training

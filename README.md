@@ -2,11 +2,11 @@
 
 This workspace fine-tunes CLIP for the VisionVault Agent retrieval task using Hugging Face's official `examples/pytorch/contrastive-image-text/run_clip.py` script.
 
-The task is category-level image-text contrastive tuning on COCO:
+The task is caption-level image-text contrastive tuning on COCO:
 
 ```text
-image: COCO image containing dog
-text:  a photo of a dog
+image: COCO image
+text:  one human-written COCO caption
 loss:  CLIP-style image-text contrastive loss / InfoNCE
 ```
 
@@ -20,8 +20,8 @@ data/                         dataset files only
     train2017/
     val2017/
     annotations/
-      instances_train2017.json
-      instances_val2017.json
+      captions_train2017.json
+      captions_val2017.json
   pairs/
     coco_train_pairs.jsonl
     coco_val_pairs.jsonl
@@ -56,8 +56,8 @@ data/coco/
   train2017/
   val2017/
   annotations/
-    instances_train2017.json
-    instances_val2017.json
+    captions_train2017.json
+    captions_val2017.json
 ```
 
 Download:
@@ -96,10 +96,10 @@ model.safetensors
 This creates JSONL files with Hugging Face `run_clip.py` columns:
 
 ```json
-{"image_path": ".../train2017/000000000009.jpg", "caption": "a photo of a dog"}
+{"image_path": ".../train2017/000000000009.jpg", "caption": "A dog sits on the grass.", "image_id": 9, "caption_id": 123}
 ```
 
-Each COCO object category becomes prompt text. A multi-label image creates multiple image-text pairs.
+Each COCO caption becomes an independent image-text sample. The training DataLoader uses an image-unique batch sampler, so different captions of the same image are spread across different batches instead of becoming false negatives in the same CLIP contrastive batch.
 
 ## 5. Hugging Face run_clip.py
 
@@ -143,6 +143,16 @@ The default config sets:
 ```
 
 With this option, the training script freezes all CLIP parameters except `visual_projection` and `text_projection`.
+
+The default config also sets:
+
+```json
+"unique_image_batch_sampling": true,
+"unique_image_sampler_seed": 20260601,
+"caption_rounds_per_epoch": 5
+```
+
+With this option, each epoch has five caption rounds. In every round the sampler shuffles image IDs, then draws one caption sample per image ID. A batch therefore contains at most one caption for any image while still using the five COCO captions over the epoch.
 
 After training finishes, the PowerShell script automatically runs:
 
