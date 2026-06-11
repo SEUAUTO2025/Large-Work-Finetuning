@@ -36,6 +36,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import torch
 from datasets import load_dataset
@@ -46,7 +47,6 @@ from torchvision.transforms import CenterCrop, ConvertImageDtype, Normalize, Res
 from torchvision.transforms.functional import InterpolationMode
 
 import transformers
-from scripts.image_unique_batch_sampler import UniqueImageBatchSampler
 from transformers import (
     AutoImageProcessor,
     AutoModel,
@@ -58,6 +58,20 @@ from transformers import (
 )
 from transformers.utils import check_min_version
 from transformers.utils.versions import require_version
+
+
+def add_project_root_to_sys_path() -> None:
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "configs").is_dir() and (parent / "scripts").is_dir():
+            root = str(parent)
+            if root not in sys.path:
+                sys.path.insert(0, root)
+            return
+
+
+add_project_root_to_sys_path()
+
+from scripts.image_unique_batch_sampler import UniqueImageBatchSampler
 
 
 logger = logging.getLogger(__name__)

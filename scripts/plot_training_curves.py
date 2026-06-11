@@ -112,7 +112,14 @@ def plot_training_diagnostics(
     formats: Iterable[str] = DEFAULT_FORMATS,
     dpi: int = 600,
 ) -> dict[str, list[str] | str]:
-    trainer_state = load_json(output_dir / "trainer_state.json")
+    trainer_state_path = output_dir / "trainer_state.json"
+    if not trainer_state_path.exists():
+        raise FileNotFoundError(
+            f"Training state not found: {trainer_state_path}. "
+            "This usually means training failed before Trainer.save_state() ran. "
+            "Check the training traceback above this plotting step."
+        )
+    trainer_state = load_json(trainer_state_path)
     rows = metric_rows(trainer_state.get("log_history", []))
     if not rows:
         raise ValueError(f"No loss, eval_loss, or learning_rate records found in {output_dir / 'trainer_state.json'}")

@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts.plot_training_curves import plot_training_diagnostics
 
 
@@ -33,3 +35,11 @@ def test_plot_training_diagnostics_writes_figures_and_source_data(tmp_path):
         assert Path(path).exists()
     assert (output_dir / "training_figures" / "clip_training_diagnostics_source_data.csv").exists()
     assert (output_dir / "training_figures" / "clip_training_diagnostics_summary_metrics.json").exists()
+
+
+def test_plot_training_diagnostics_explains_missing_trainer_state(tmp_path):
+    output_dir = tmp_path / "model"
+    output_dir.mkdir()
+
+    with pytest.raises(FileNotFoundError, match="Training state not found"):
+        plot_training_diagnostics(output_dir=output_dir, formats=("png",), dpi=120)
