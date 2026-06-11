@@ -144,6 +144,29 @@ The default config sets:
 
 With this option, the training script freezes all CLIP parameters except `visual_projection` and `text_projection`.
 
+After training finishes, the PowerShell script automatically runs:
+
+```powershell
+python scripts/plot_training_curves.py --config configs/train_clip_coco_infonce.json
+```
+
+The figure script reads `trainer_state.json`, `train_results.json`, and `eval_results.json` from `output_dir`, then writes publication-style diagnostics to:
+
+```text
+models/openai/clip-vit-base-patch32-coco-infonce/training_figures/
+```
+
+Generated files include:
+
+```text
+clip_training_diagnostics.svg
+clip_training_diagnostics.pdf
+clip_training_diagnostics.tiff
+clip_training_diagnostics.png
+clip_training_diagnostics_source_data.csv
+clip_training_diagnostics_summary_metrics.json
+```
+
 ## 7. Deploy Back to VisionVault
 
 ```powershell
