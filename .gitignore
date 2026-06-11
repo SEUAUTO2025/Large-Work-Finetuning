@@ -1,0 +1,31 @@
+# Runtime data and model artifacts
+data/coco/
+data/pairs/
+models/
+outputs/
+external/**
+!external/
+!external/.gitkeep
+!external/transformers/
+!external/transformers/examples/
+!external/transformers/examples/pytorch/
+!external/transformers/examples/pytorch/contrastive-image-text/
+!external/transformers/examples/pytorch/contrastive-image-text/run_clip.py
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Logs
+*.log
+wandb/
+runs/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
